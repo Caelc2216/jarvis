@@ -578,6 +578,8 @@ def main() -> None:
     threading.Thread(target=watch_updates, daemon=True).start()
     threading.Thread(target=metrics.watch_resources, args=(300 if LITE else 60,), daemon=True).start()
     backup_voice.download_in_background()  # a free on-PC voice for when ElevenLabs runs out or is down
+    if not (os.getenv("ELEVENLABS_API_KEY") and os.getenv("ELEVENLABS_VOICE_ID")) or _elevenlabs_paused():
+        backup_voice.warm_up_in_background()  # it'll be the voice: load it now, not on the first reply
 
     # Texting Jarvis over Discord: its own conversation, so it never mixes with what's said out loud.
     remote_brain, remote_lock = Router(), threading.Lock()

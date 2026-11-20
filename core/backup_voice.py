@@ -4,7 +4,7 @@ Used when there's no ElevenLabs key, when this month's ElevenLabs credits are us
 ElevenLabs can't be reached. The Windows voice is only the last resort, if Kokoro isn't ready.
 
 Its files (~115 MB) live in data/kokoro and download by themselves the first time they're needed.
-Settings in .env:  BACKUP_VOICE=kokoro|windows   KOKORO_VOICE=bm_george   KOKORO_SPEED=1.0
+Settings in .env:  BACKUP_VOICE=kokoro|windows   KOKORO_VOICE=bm_george   KOKORO_SPEED=1.2
 """
 
 import os
@@ -116,7 +116,15 @@ def _voice(k) -> str:
     return v if v in k.get_voices() else "bm_george"
 
 
-def _chunks(text: str, first_max: int = 120) -> list[str]:
+def _speed() -> float:
+    """KOKORO_SPEED from .env (1.0 is Kokoro's own pace, which is slowish). Kept between 0.5 and 2."""
+    try:
+        return min(2.0, max(0.5, float(os.getenv("KOKORO_SPEED", "") or 1.2)))
+    except ValueError:
+        return 1.2
+
+
+def _chunks(text: str, first_max: int = 80) -> list[str]:
     """Sentences, with the first piece short so the voice starts quickly."""
     parts = [p.strip() for p in re.split(r"(?<=[.!?;])\s+", text) if p.strip()]
     out = []
@@ -125,7 +133,26 @@ def _chunks(text: str, first_max: int = 120) -> list[str]:
             out[-1] += " " + p
         else:
             out.append(p)
+    if out and len(out[0]) > first_max:  # a long first sentence: start talking at its first comma
+        m = re.search(r"^(.{12,%d}?[,:])\s+(.+)$" % first_max, out[0], re.S)
+        if m:
+            out[0:1] = [m.group(1), m.group(2)]
     return out or [text]
+
+
+def warm_up_in_background() -> None:
+    """Load the voice now (and make one tiny sound, unplayed) so the first real reply doesn't wait for it."""
+    if not ready():
+        return
+
+    def run():
+        try:
+            k = _engine()
+            k.create("Hello.", voice=_voice(k), speed=_speed(), lang="en-gb")
+        except Exception as e:
+            print(f"  (couldn't warm up the backup voice: {e})")
+
+    threading.Thread(target=run, daemon=True).start()
 
 
 def speak(text: str, on_start=None) -> None:
@@ -135,7 +162,7 @@ def speak(text: str, on_start=None) -> None:
     import sounddevice as sd
 
     k = _engine()
-    voice, speed = _voice(k), float(os.getenv("KOKORO_SPEED", "1.0") or 1.0)
+    voice, speed = _voice(k), _speed()
     pieces = _chunks(text)
     made: list = [None] * len(pieces)
     done = [threading.Event() for _ in pieces]
