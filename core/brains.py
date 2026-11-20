@@ -206,8 +206,15 @@ class ClaudeCodeBrain:
                "--setting-sources", "", "--system-prompt", _system()]
         if self.session_id:
             cmd += ["--resume", self.session_id]
-        out = subprocess.run(cmd, input=text, capture_output=True, text=True, encoding="utf-8", creationflags=NO_WINDOW,
-                             cwd=HERE.parent, env=_env_without("ANTHROPIC_API_KEY"), timeout=180)
+        try:
+            out = subprocess.run(cmd, input=text, capture_output=True, text=True, encoding="utf-8",
+                                 creationflags=NO_WINDOW, cwd=HERE.parent, env=_env_without("ANTHROPIC_API_KEY"),
+                                 timeout=180)
+        except subprocess.TimeoutExpired:
+            import leftovers
+
+            leftovers.sweep_soon(1)  # only claude itself was stopped: end its helpers too
+            raise
         try:
             data = json.loads(out.stdout)
         except json.JSONDecodeError:

@@ -380,6 +380,12 @@ def stop() -> str:
     state["project"] = ""
     _save(state)
     _activity("Code mode off")
+    try:
+        import leftovers
+
+        leftovers.sweep_soon()  # done coding: end any Claude helpers that were left running
+    except ImportError:
+        pass
     return (f"Done coding on {name}. Back to normal; say back to {label().split()[0]} to pick it up again."
             if name else "Code mode was already off.")
 
