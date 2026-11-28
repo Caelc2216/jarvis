@@ -29,7 +29,7 @@ FILES = [
     "core/windows_control.py", "core/mcp_server.py", "core/paths.py", "core/metrics.py", "core/mic_check.py",
     "core/icon.py", "core/icon.png",
     # optional extras
-    "features/coder.py", "features/coder_hook.py", "features/remote_discord.py",
+    "features/coder.py", "features/coder_hook.py", "features/remote_discord.py", "features/clips.py",
     "features/alexa_skill/lambda_function.template.py", "features/alexa_skill/interaction_model.json",
     # setup and updates
     "installer/setup.py", "installer/setup_lights.py", "installer/alexa_setup.py", "installer/updater.py",

@@ -48,6 +48,7 @@ import mic_check  # noqa: E402
 import metrics  # noqa: E402
 import routines  # noqa: E402
 import coder  # noqa: E402
+import clips  # noqa: E402
 import speech  # noqa: E402
 import backup_voice  # noqa: E402
 import leftovers  # noqa: E402
@@ -338,6 +339,7 @@ def watch_timers() -> None:
 WAKE_WORD = os.getenv("WAKE_WORD", "on").lower() not in ("off", "0", "false", "no")
 WAKE_THRESHOLD = float(os.getenv("WAKE_THRESHOLD", "0.5"))
 WAKE_FRAMES = int(os.getenv("WAKE_FRAMES", "4"))  # 80 ms frames in a row above the threshold
+WAKE_FOLLOW_S = float(os.getenv("WAKE_FOLLOW_S", "0.8"))  # listen this long after "Hey Jarvis" for a request in the same breath (0 = off)
 WAKE_CLAP = os.getenv("WAKE_CLAP", "off").lower() in ("on", "1", "true", "yes")  # double clap to wake
 # PERFORMANCE=lite: for laptops / slower PCs. Checks things less often and skips the on-screen display.
 LITE = os.getenv("PERFORMANCE", "").lower() == "lite"
@@ -464,8 +466,10 @@ def mic_gain() -> float:
     return float(np.clip(0.35 / max(_speech_peak, 1e-3), 1.0, 6.0))
 
 
-def record_until_silence() -> bytes | None:
+def record_until_silence(start_within: float = 8, skip_s: float = 0) -> bytes | None:
     """Record one utterance and return it as WAV bytes (None if nothing said).
+    start_within: give up if no talking starts in this many seconds. skip_s: ignore the first bit of sound
+    (right after the wake word, so the end of "Jarvis" isn't taken as the start of a request).
 
     Works with quiet mics and mics with a noise gate: the speech threshold follows the room's
     background noise, it waits for a real pause before stopping, and quiet audio is turned up.
@@ -479,11 +483,14 @@ def record_until_silence() -> bytes | None:
     chunks, heard, quiet, loud_run = [], False, 0.0, 0
     noise = None
     start = time.time()
-    print("  (listening...)")
+    if start_within >= 8:
+        print("  (listening...)")
     hud.state("listening")  # keep the last reply on screen, so a long one can still be read and scrolled
     with sd.InputStream(samplerate=SAMPLE_RATE, channels=1, blocksize=block, dtype="int16") as stream:
         while time.time() - start < MAX_LISTEN_S:
             data, _ = stream.read(block)
+            if time.time() - start < skip_s:
+                continue
             chunks.append(data.copy())
             rms = float(np.sqrt(np.mean((data / 32768.0) ** 2)))
             if noise is None or (not heard and rms < (noise * 3 + 1e-4)):  # learn the room while nobody talks
@@ -501,7 +508,7 @@ def record_until_silence() -> bytes | None:
                     quiet += BLOCK_MS / 1000
                     if quiet >= SILENCE_S:
                         break
-                elif time.time() - start > 8:
+                elif time.time() - start > start_within:
                     return None  # nobody spoke
     if not heard:
         return None
@@ -579,6 +586,7 @@ def main() -> None:
     threading.Thread(target=watch_updates, daemon=True).start()
     threading.Thread(target=metrics.watch_resources, args=(300 if LITE else 60,), daemon=True).start()
     threading.Thread(target=leftovers.watch, daemon=True).start()  # end Claude helpers left behind by closed sessions
+    threading.Thread(target=clips.watch, daemon=True).start()  # keep NVIDIA Instant Replay on, for "clip that"
     backup_voice.download_in_background()  # a free on-PC voice for when ElevenLabs runs out or is down
     if not (os.getenv("ELEVENLABS_API_KEY") and os.getenv("ELEVENLABS_VOICE_ID")) or _elevenlabs_paused():
         backup_voice.warm_up_in_background()  # it'll be the voice: load it now, not on the first reply
@@ -606,7 +614,7 @@ def main() -> None:
     hud.stop_handler = coder.cancel
     _sync_coding_chip()
 
-    def listen() -> str | None:
+    def listen(start_within: float = 8, skip_s: float = 0) -> str | None:
         """One thing the user says (None means they stayed quiet)."""
         if args.text:
             hud.state("listening", "Type in the terminal…")
@@ -614,7 +622,7 @@ def main() -> None:
             if typed:
                 hud.heard(typed)
             return typed
-        wav = record_until_silence()
+        wav = record_until_silence(start_within, skip_s)
         if wav is None:
             return None
         t0 = time.time()
@@ -896,7 +904,9 @@ def serve_typed(brain) -> None:
         print(f"You (typed): {text}")
         hud.heard(text)
         try:
-            if handle_code(text, say, next_message):
+            if clips.is_clip_request(text):  # instant: no brain round trip
+                say(clips.save())
+            elif handle_code(text, say, next_message):
                 pass
             elif name := routines.match_save(text):
                 routines.save_layout(name, say)
@@ -923,9 +933,15 @@ def _conversation_factory(args, brain, listen):
     state = {"told_about_update": ""}
 
     def conversation(first_wake: bool) -> bool:
+        said = ""  # what was said in the same breath as the wake word ("Hey Jarvis, clip that")
         if not (args.text or args.no_clap):
             wait_for_wake()
-        if first_wake:
+            said = (listen(start_within=WAKE_FOLLOW_S, skip_s=0.25) or "") if WAKE_FOLLOW_S > 0 else ""
+            if said and len(said.split()) < 2 and not clips.is_clip_request(said):
+                said = ""  # just the tail of "Jarvis" or a noise: ask as usual
+        if said:
+            pass  # straight to the request: no greeting in the way
+        elif first_wake:
             for a in WELCOME_ACTIONS:
                 tools.open_app(a)
             ask = routines.load().get("ask_on_wake", "")
@@ -940,7 +956,7 @@ def _conversation_factory(args, brain, listen):
 
         # One conversation: lasts until you go quiet or say goodbye.
         while True:
-            heard = listen()
+            heard, from_wake, said = (said or listen()), bool(said), ""
             if heard is None:
                 if hud.input_mode() == "text":
                     break  # switched to typing: the text-mode handler takes it from here
@@ -952,6 +968,11 @@ def _conversation_factory(args, brain, listen):
                 speak("Goodbye.")
                 break
             try:
+                if clips.is_clip_request(heard):  # "clip that": save the replay now, before anything slow
+                    speak(clips.save())
+                    if from_wake:
+                        break  # "Hey Jarvis, clip that": done, back to the game without waiting for more
+                    continue
                 if handle_code(heard, speak, listen):
                     continue
                 if name := routines.match_save(heard):
@@ -970,7 +991,7 @@ def _conversation_factory(args, brain, listen):
             except Exception as e:
                 print(f"  (error: {e})")
                 speak("Sorry, something went wrong there. The details are in the log.")
-        return False  # after the first conversation, later wakes just say "Yes?"
+        return first_wake  # once greeted, later wakes just say "Yes?"
 
     return conversation
 

@@ -309,6 +309,20 @@ def open_claude_terminal(project: str, tool: str = "") -> str:
     return coder.open_claude_terminal(project, tool)
 
 
+def clip_that() -> str:
+    import clips
+
+    return clips.save()
+
+
+def instant_replay_status() -> str:
+    import clips
+
+    state = clips.ensure_on()
+    return {"on": "NVIDIA Instant Replay is on.", "turned on": "Instant Replay was off; I've turned it on."}.get(
+        state, f"Instant Replay isn't on: {state}.")
+
+
 # --------------------------------------------------------------- registry --
 def _s(props: dict, required: list[str]) -> dict:
     return {"type": "object", "properties": props, "required": required, "additionalProperties": False}
@@ -358,6 +372,9 @@ TOOLS = [
      "'open a Codex session', 'start Claude Code on X' etc., use start_coding instead. tool: 'codex' or 'claude'.",
      _s({"project": {"type": "string"}, "tool": {"type": "string", "enum": ["claude", "codex", ""]}},
         ["project"])),
+    (clip_that, "Save a clip of the last stretch of gameplay with NVIDIA Instant Replay ('clip that', "
+     "'save a clip', 'grab a replay of that'). Say only the short result.", _s({}, [])),
+    (instant_replay_status, "Check NVIDIA Instant Replay is on (turns it on if it's off).", _s({}, [])),
     # Routines the user builds by talking
     (create_routine, "Create (or replace) a routine: a name the user says to open several apps at once, "
      "e.g. name 'homework', apps ['Google Docs', 'Spotify']. Confirm the app list with the user first.",
