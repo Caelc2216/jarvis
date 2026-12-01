@@ -62,8 +62,19 @@ def save(cfg: dict) -> None:
     CONFIG.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
 
 
+def _squash(text: str) -> str:
+    """Initials joined by &/and/n become one word: 'D&D', 'D and D', 'D n D' -> 'dnd' (likewise R&B)."""
+    return re.sub(r"\b([a-z])\s*(?:&|\+|\band\b|\bn\b)\s*([a-z])\b", r"\1n\2", text.lower())
+
+
 def _words(text: str) -> list[str]:
-    return re.findall(r"[a-z0-9]+", text.lower())
+    return re.findall(r"[a-z0-9]+", _squash(text))
+
+
+def _says(keyword: str, words: list[str]) -> bool:
+    """Is the keyword (one word or several, like 'movie night') in what was said?"""
+    kw = _words(keyword)
+    return bool(kw) and any(words[i:i + len(kw)] == kw for i in range(len(words) - len(kw) + 1))
 
 
 class RoutineCancelled(Exception):
@@ -96,19 +107,34 @@ def match(text: str, strict: bool = False) -> str | None:
         return None
     for name, r in load()["routines"].items():
         for kw in [name, *r.get("keywords", [])]:
-            if kw.lower() in words:
+            if _says(kw, words):
                 return name
     return None
 
 
-SAVE_RE = re.compile(r"\bsave\s+(?:this|the|my)?\s*(?:window\s+)?layout\s+(?:as|for)?\s*(?:the\s+)?([a-z0-9 ]+?)(?:\s+mode)?[.!]*$", re.I)
+# "save this layout as school", "save the new layout for D&D", "save this window layout for this routine",
+# "save my layout" (= the routine run last)
+SAVE_RE = re.compile(r"\bsave\s+(?:this|the|my|that)?\s*(?:new\s+|current\s+)?(?:window\s+)?layout\b"
+                     r"(?:\s+(?:as|for|to)\s+(?:the\s+|my\s+)?(.+?))?(?:\s+(?:mode|routine))?\W*$", re.I)
+THIS = {"this", "that", "it", "the", "current", "my", "routine", "mode", "one"}
+LAST_RUN = ""  # the routine started most recently: what "save this layout for this routine" means
+ASK_WHICH = "?"
 
 
 def match_save(text: str) -> str | None:
+    """The routine to save the layout for, ASK_WHICH if the user didn't say which, or None if this
+    isn't a "save layout" request."""
     m = SAVE_RE.search(text.strip())
     if not m:
         return None
-    return match(m.group(1)) or m.group(1).strip().lower()
+    said = (m.group(1) or "").strip()
+    if not set(_words(said)) - THIS:  # no name, or "this routine"
+        return LAST_RUN or ASK_WHICH
+    if found := match(said):
+        return found
+    if len(_words(said)) > 3:  # a longer request ("save this layout as a new routine with ...") is for the brain
+        return None
+    return " ".join(_words(said))
 
 
 # ------------------------------------------------------------------ run --
@@ -314,7 +340,9 @@ def _open_step(step: dict, say, listen) -> int | None:
 def run(name: str, say, listen) -> None:
     import hud
 
+    global LAST_RUN
     routine = load()["routines"][name]
+    LAST_RUN = name
     hud.set_info(routine=name)
     hud.activity(f"Routine started · {name}")
     if routine.get("say"):
@@ -351,6 +379,13 @@ def _step_for(app_name: str) -> tuple[dict | None, str]:
     import apps
     import tools
 
+    site = app_name.strip()
+    if re.match(r"^(?:https?://|www\.)\S+$|^[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}(?:/\S*)?$", site, re.I):
+        url = site if re.match(r"^https?://", site, re.I) else "https://" + site
+        host = re.sub(r"^(?:www|app|my)\.", "", re.sub(r"^https?://", "", url, flags=re.I).split("/")[0])
+        label = host.split(".")[0].title()
+        return {"label": label, "type": "chrome", "url": url, "new_window": True}, label
+
     key = app_name.lower().strip()
     key = apps.aliases().get(key, key)
     if key in tools.APPS:
@@ -365,6 +400,16 @@ def _step_for(app_name: str) -> tuple[dict | None, str]:
     return {"label": app["name"], "type": "app", "target": app["target"], "exe": app.get("exe", "")}, app["name"]
 
 
+def _unique_label(steps: list, label: str) -> str:
+    """'Roll20', 'Roll20 2', 'Roll20 3': so "click on the Roll20 2 window" says which one."""
+    taken = {s.get("label", "").lower() for s in steps}
+    n, out = 1, label
+    while out.lower() in taken:
+        n += 1
+        out = f"{label} {n}"
+    return out
+
+
 def create_routine(name: str, apps_to_open: list, keywords: list | None = None) -> str:
     cfg = load()
     name = " ".join(_words(name))
@@ -374,6 +419,7 @@ def create_routine(name: str, apps_to_open: list, keywords: list | None = None) 
     for a in apps_to_open:
         step, label = _step_for(str(a))
         if step:
+            label = step["label"] = _unique_label(steps, label)
             steps.append(step)
             labels.append(label)
         else:
@@ -401,6 +447,7 @@ def add_to_routine(name: str, app_name: str) -> str:
     step, label = _step_for(app_name)
     if not step:
         return label
+    label = step["label"] = _unique_label(r["steps"], label)
     r["steps"].append(step)
     save(cfg)
     return f"Added {label} to the {name} routine."
@@ -461,6 +508,10 @@ def opened_windows(name: str) -> list[int]:
 
 def save_layout(name: str, say, timeout_each: float = 25.0) -> None:
     cfg = load()
+    if name == ASK_WHICH:
+        say(f"Which routine is this layout for? Say 'save this layout for', then its name. "
+            f"I know {', '.join(cfg['routines'])}.")
+        return
     if name not in cfg["routines"]:
         say(f"I don't have a routine called {name}. I know {', '.join(cfg['routines'])}.")
         return

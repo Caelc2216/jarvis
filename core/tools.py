@@ -377,11 +377,13 @@ TOOLS = [
     (instant_replay_status, "Check NVIDIA Instant Replay is on (turns it on if it's off).", _s({}, [])),
     # Routines the user builds by talking
     (create_routine, "Create (or replace) a routine: a name the user says to open several apps at once, "
-     "e.g. name 'homework', apps ['Google Docs', 'Spotify']. Confirm the app list with the user first.",
+     "e.g. name 'homework', apps ['Google Docs', 'Spotify']. Website addresses can go in apps_to_open too "
+     "(full URLs, each opens in its own Chrome window), so put specific pages in the routine itself. "
+     "Confirm the app list with the user first.",
      _s({"name": {"type": "string"}, "apps_to_open": {"type": "array", "items": {"type": "string"}},
          "keywords": {"type": "array", "items": {"type": "string"},
                       "description": "other words that should also start it"}}, ["name", "apps_to_open"])),
-    (add_to_routine, "Add one app to an existing routine.",
+    (add_to_routine, "Add one app, or one website address (opens in its own Chrome window), to an existing routine.",
      _s({"name": {"type": "string"}, "app_name": {"type": "string"}}, ["name", "app_name"])),
     (remove_from_routine, "Remove one app from an existing routine.",
      _s({"name": {"type": "string"}, "app_name": {"type": "string"}}, ["name", "app_name"])),
