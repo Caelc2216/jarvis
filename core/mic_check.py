@@ -53,14 +53,31 @@ def list_inputs() -> list[tuple[int, str]]:
     return out
 
 
+# Mics that only carry sound in special cases (in VR, while streaming to a Steam Link). Windows sometimes makes
+# one of these the default for a moment (e.g. when a headset or controller connects), which left Jarvis deaf.
+VIRTUAL = ("oculus virt", "steam streaming", "virtual audio", "vb-audio", "voicemeeter")
+
+
 def device_from_env() -> int | None:
-    """The mic chosen in setup (MIC_DEVICE=part of its name), or None for Windows' default."""
+    """The mic chosen in setup (MIC_DEVICE=part of its name), or None for Windows' default. If Windows' default
+    is a virtual mic (see VIRTUAL) and a real one is plugged in, the real one instead."""
     want = os.getenv("MIC_DEVICE", "").strip().lower()
-    if not want:
+    mics = list_inputs()
+    if want:
+        for i, name in mics:
+            if want in name.lower():
+                return i
         return None
-    for i, name in list_inputs():
-        if want in name.lower():
-            return i
+    try:
+        import sounddevice as sd
+
+        default = sd.query_devices(kind="input")["name"].lower()
+    except Exception:
+        return None
+    if any(v in default for v in VIRTUAL):
+        real = [i for i, name in mics if not any(v in name.lower() for v in VIRTUAL)]
+        if real:
+            return real[0]
     return None
 
 
