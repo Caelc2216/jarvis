@@ -42,6 +42,8 @@ TEXT JARVIS FROM YOUR PHONE (optional)
   Jarvis also texts you when a timer finishes or there's an update.
 
 BUTTONS
+  Jarvis (desktop and Start menu icon)  opens Jarvis's display, starting Jarvis if it isn't running.
+                     Jarvis adds it by itself; if you delete it, it stays deleted.
   Start Jarvis.bat   start it (if you stopped it)
   Stop Jarvis.bat    stop it
   setup.bat          change your answers (brain, voice, screen...)

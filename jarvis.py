@@ -1,6 +1,7 @@
 """Start Jarvis, or one of its helpers. The .bat buttons all go through here.
 
     python jarvis.py                 talk to Jarvis (see core/assistant.py for --text, --no-clap)
+    python jarvis.py open            show Jarvis's display, starting Jarvis if needed (the desktop shortcut)
     python jarvis.py setup           setup questions   (setup --mic, setup --discord)
     python jarvis.py update          check for updates (update --apply --restart)
     python jarvis.py stats [hours]   speed and CPU/memory
@@ -26,6 +27,11 @@ def main() -> None:
         home.migrate()
     except Exception as e:  # never stop Jarvis from starting over a file that couldn't move
         print(f"  (moving old files into data/ and logs/ didn't finish: {e})")
+    if sys.argv[1:2] == ["open"]:  # the desktop shortcut: show Jarvis, starting it if needed
+        import shortcuts
+
+        shortcuts.open_ui()
+        return
     helper = HELPERS.get(sys.argv[1]) if len(sys.argv) > 1 else None
     if helper:
         import runpy

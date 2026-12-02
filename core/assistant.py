@@ -52,6 +52,7 @@ import clips  # noqa: E402
 import speech  # noqa: E402
 import backup_voice  # noqa: E402
 import leftovers  # noqa: E402
+import shortcuts  # noqa: E402
 import tools  # noqa: E402  (needs .env loaded first)
 from brains import Router  # noqa: E402
 
@@ -587,6 +588,7 @@ def main() -> None:
     threading.Thread(target=metrics.watch_resources, args=(300 if LITE else 60,), daemon=True).start()
     threading.Thread(target=leftovers.watch, daemon=True).start()  # end Claude helpers left behind by closed sessions
     threading.Thread(target=clips.watch, daemon=True).start()  # keep NVIDIA Instant Replay on, for "clip that"
+    threading.Thread(target=shortcuts.ensure, daemon=True).start()  # "Jarvis" on the desktop and Start menu
     backup_voice.download_in_background()  # a free on-PC voice for when ElevenLabs runs out or is down
     if not (os.getenv("ELEVENLABS_API_KEY") and os.getenv("ELEVENLABS_VOICE_ID")) or _elevenlabs_paused():
         backup_voice.warm_up_in_background()  # it'll be the voice: load it now, not on the first reply

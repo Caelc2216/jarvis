@@ -272,7 +272,7 @@ class _Handler(BaseHTTPRequestHandler):
             _reading_until = time.time() + READING_HOLD_S  # the user is scrolling the reply: stay up
             self.send_response(204)
             self.end_headers()
-        elif self.path in ("/ask", "/settings", "/coder/approve", "/coder/answer", "/coder/stop"):
+        elif self.path in ("/ask", "/settings", "/coder/approve", "/coder/answer", "/coder/stop", "/show"):
             # Only Jarvis's own page and processes: right address, right host name, and the secret token.
             # (A custom header also means a web page can't send this without the browser blocking it.)
             host = (self.headers.get("Host") or "").split(":")[0]
@@ -306,6 +306,8 @@ class _Handler(BaseHTTPRequestHandler):
             elif self.path == "/coder/stop":
                 if stop_handler:
                     stop_handler()
+            elif self.path == "/show":  # the "Jarvis" desktop shortcut
+                bring_up()
             else:
                 set_input(data.get("input"), data.get("read_aloud"))
             self.send_response(204)
@@ -418,6 +420,26 @@ def show() -> None:
     if not _want_visible or not AUTOHIDE:
         _want_visible = True
         threading.Thread(target=_apply_visibility, daemon=True).start()
+
+
+def bring_up() -> None:
+    """Show the display and put it in front (the user asked for it, e.g. with the desktop shortcut).
+    It stays up until Jarvis next goes back to waiting for "Hey Jarvis"."""
+    if _server is None:
+        return
+
+    def run():
+        import winlayout as wl
+
+        global _want_visible
+        _want_visible = True
+        _apply_visibility()
+        hwnd = _hwnd if _hwnd and wl.user32.IsWindow(_hwnd) else None
+        if hwnd:
+            wl.user32.ShowWindow(hwnd, 9)  # SW_RESTORE, in case it was minimized
+            wl.user32.SetForegroundWindow(hwnd)
+
+    threading.Thread(target=run, daemon=True).start()
 
 
 def hide() -> None:
