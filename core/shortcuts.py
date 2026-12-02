@@ -72,9 +72,61 @@ def _show() -> bool:
         return False
 
 
+def _to_front(wait_s: float = 5.0) -> bool:
+    """Put the display in front of everything. Windows only lets the program the user just clicked do this
+    (not the Jarvis running in the background), so the shortcut does it itself."""
+    import ctypes
+    from ctypes import wintypes as wt
+
+    import hud
+
+    u = ctypes.WinDLL("user32")
+    u.GetForegroundWindow.restype = wt.HWND
+    u.GetWindowThreadProcessId.argtypes = [wt.HWND, ctypes.c_void_p]
+    for f in (u.ShowWindow, u.BringWindowToTop, u.SetForegroundWindow, u.IsWindowVisible, u.SetWindowPos):
+        f.argtypes = [wt.HWND] + ([ctypes.c_int] if f is u.ShowWindow else [])
+    u.SetWindowPos.argtypes = [wt.HWND, wt.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wt.UINT]
+
+    end = time.time() + wait_s
+    hwnd = None
+    while time.time() < end:  # Jarvis shows it a moment after being asked
+        hwnd = hud._find_hud()
+        if hwnd and u.IsWindowVisible(hwnd):
+            break
+        time.sleep(0.1)
+    if not hwnd:
+        return False
+    u.ShowWindow(hwnd, 9)  # SW_RESTORE
+    fg = u.GetForegroundWindow()
+    me = ctypes.windll.kernel32.GetCurrentThreadId()
+    other = u.GetWindowThreadProcessId(fg, None) if fg else 0
+    attached = bool(other and other != me and u.AttachThreadInput(me, other, True))
+    try:
+        # Briefly on top of everything, then back to how the user set it, so it lands in front either way.
+        u.SetWindowPos(hwnd, wt.HWND(-1), 0, 0, 0, 0, 0x0001 | 0x0002)  # HWND_TOPMOST, no move/size
+        if os.getenv("HUD_ON_TOP", "on").lower() not in ("on", "1", "true", "yes"):
+            u.SetWindowPos(hwnd, wt.HWND(-2), 0, 0, 0, 0, 0x0001 | 0x0002)  # HWND_NOTOPMOST
+        u.BringWindowToTop(hwnd)
+        u.SetForegroundWindow(hwnd)
+    finally:
+        if attached:
+            u.AttachThreadInput(me, other, False)
+    return u.GetForegroundWindow() == hwnd
+
+
 def open_ui() -> None:
     """What the shortcut runs: show the display, starting Jarvis first if needed."""
+    import ctypes
+
+    ctypes.windll.user32.AllowSetForegroundWindow(-1)  # ASFW_ANY: let Jarvis bring its window forward too
+    try:
+        from dotenv import load_dotenv
+
+        load_dotenv(home.ENV)  # HUD_ON_TOP
+    except Exception:
+        pass
     if _show():
+        _to_front()
         return
     sys.path.insert(0, str(ROOT))
     import startup
@@ -84,6 +136,7 @@ def open_ui() -> None:
     for _ in range(60):  # Jarvis takes a few seconds to load
         time.sleep(1)
         if _show():
+            _to_front(15)
             return
 
 

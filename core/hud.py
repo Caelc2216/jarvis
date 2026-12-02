@@ -381,14 +381,15 @@ def _ensure_window() -> int | None:
             if not wl.user32.IsWindow(old):
                 break
         time.sleep(1)  # let that browser instance finish exiting before starting a new one
-    w, h = (int(x) for x in os.getenv("HUD_SIZE", "420x640").lower().split("x"))
+    x, y, w, h = _target()  # open it where it belongs, not at Chrome's default spot (then moved there)
     profile = home.DATA / "hud-profile"  # its own Chrome profile, so it never mixes with your tabs
     if not BROWSER:
         print("  (HUD needs Chrome or Edge; neither was found)")
         return None
     before = set(wl.windows(BROWSER_EXE))
     subprocess.Popen([BROWSER, f"--app=http://127.0.0.1:{PORT}/", f"--user-data-dir={profile}",
-                      f"--window-size={w},{h}", "--no-first-run", "--no-default-browser-check",
+                      f"--window-position={x},{y}", f"--window-size={w},{h}",
+                      "--no-first-run", "--no-default-browser-check",
                       "--disable-features=Translate"], creationflags=0x08000000)
     _hwnd = wl.wait_for_window(BROWSER_EXE, before=before, title_has="Jarvis", timeout=20)
     if _hwnd:
@@ -463,18 +464,28 @@ def mode() -> str:
     return _state.get("mode", "idle")
 
 
-def _place(hwnd) -> None:
+def _target() -> tuple[int, int, int, int]:
+    """Where the display goes: x, y, width, height (for "full", the whole monitor)."""
     import winlayout as wl
 
     w, h = (int(x) for x in os.getenv("HUD_SIZE", "420x640").lower().split("x"))
     m = wl.monitor(os.getenv("HUD_MONITOR", "right"))
     area = os.getenv("HUD_AREA", "bottom-right")
     if area == "full":
+        return m["x"], m["y"], m["w"], m["h"]
+    margin = 16
+    x = m["x"] + (m["w"] - w - margin if "right" in area else margin)
+    y = m["y"] + (m["h"] - h - margin if "bottom" in area else margin)
+    return x, y, w, h
+
+
+def _place(hwnd) -> None:
+    import winlayout as wl
+
+    if os.getenv("HUD_AREA", "bottom-right") == "full":
         wl.place(hwnd, {"monitor": os.getenv("HUD_MONITOR", "right"), "area": "maximize"})
     else:
-        margin = 16
-        x = m["x"] + (m["w"] - w - margin if "right" in area else margin)
-        y = m["y"] + (m["h"] - h - margin if "bottom" in area else margin)
+        x, y, w, h = _target()
         wl.place(hwnd, {"x": x, "y": y, "w": w, "h": h})
 
 
