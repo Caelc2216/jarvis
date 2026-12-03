@@ -156,6 +156,36 @@ def _press(keys: list[int]) -> None:
         send(vk, True)
 
 
+class _LII(ctypes.Structure):
+    _fields_ = [("cbSize", wintypes.UINT), ("dwTime", wintypes.DWORD)]
+
+
+MODIFIERS = (0x10, 0x11, 0x12, 0x5B, 0x5C)  # Shift, Ctrl, Alt, both Windows keys
+
+
+def _keyboard_quiet(idle_s: float = 3.0) -> bool:
+    """No key held down, and no typing or mouse use for idle_s: safe to press a hotkey without it
+    mixing with the user's own keys (their Ctrl + our Alt+Shift+F10 = something else entirely)."""
+    user32 = ctypes.WinDLL("user32")
+    if any(user32.GetAsyncKeyState(vk) & 0x8000 for vk in MODIFIERS):
+        return False
+    info = _LII(cbSize=ctypes.sizeof(_LII))
+    if not user32.GetLastInputInfo(ctypes.byref(info)):
+        return True
+    idle_ms = (ctypes.windll.kernel32.GetTickCount() - info.dwTime) & 0xFFFFFFFF
+    return idle_ms >= idle_s * 1000
+
+
+def _wait_until_quiet(max_wait_s: float, idle_s: float = 3.0) -> bool:
+    end = time.time() + max_wait_s
+    while True:
+        if _keyboard_quiet(idle_s):
+            return True
+        if time.time() >= end:
+            return False
+        time.sleep(0.25)
+
+
 def _wait_for(pattern: str, since: tuple[int, int], timeout: float = 4.0) -> re.Match | None:
     end = time.time() + timeout
     while time.time() < end:
@@ -167,22 +197,34 @@ def _wait_for(pattern: str, since: tuple[int, int], timeout: float = 4.0) -> re.
 
 
 # ----------------------------------------------------------------- actions --
-def ensure_on() -> str:
-    """Switch Instant Replay on if it's off. Returns 'on' (already), 'turned on', or why it couldn't."""
+BUSY = "you were typing"
+PROTECTED = "something on screen is copy-protected (like a streaming video in Chrome), so NVIDIA can't record it"
+
+
+def ensure_on(background: bool = False) -> str:
+    """Switch Instant Replay on if it's off. Returns 'on' (already), 'turned on', or why it couldn't.
+    background: the keep-it-on check, which only presses keys while the user isn't typing."""
     with _lock:
         if not _nvidia_running():
             return "NVIDIA's overlay isn't running"
         if replay_on():
             return "on"
+        if not _wait_until_quiet(60 if background else 2, idle_s=3 if background else 0.3):
+            return BUSY
         for attempt in range(2):  # if the state was unknown and this switched it off, the second press fixes it
             if attempt:
                 time.sleep(1.5)  # NVIDIA ignores the hotkey if it comes again too soon
+                if not _keyboard_quiet(0.3):
+                    return BUSY
             since = _log_pos()
             _press(_hotkey("IRToggleHKey", DEFAULT_TOGGLE))
             m = _wait_for(r"DVR Active = (true|false)", since)
             if not m:
                 return "NVIDIA didn't respond to the Instant Replay hotkey"
             if m.group(1) == "true":
+                # NVIDIA switches it straight back off if it can't record the screen
+                if _wait_for(r"PROTECTED_CONTENT|DVR Active = false", since, timeout=3):
+                    return PROTECTED
                 print("  (turned NVIDIA Instant Replay on)")
                 return "turned on"
         return "couldn't switch Instant Replay on"
@@ -197,6 +239,7 @@ def save() -> str:
     # Always try the save hotkey first: it does nothing harmful if Instant Replay is off, whereas guessing
     # wrong about the state and pressing the on/off hotkey would switch it off and lose the recording.
     with _lock:
+        _wait_until_quiet(2, idle_s=0)  # not while Ctrl/Alt/Shift/Win is held: it would change the hotkey
         since = _log_pos()
         _press(_hotkey("DVRHKey", DEFAULT_SAVE))
         m = _wait_for(r"cmd: \(IR_SAVE\)[\s\S]*?Final output filename: \[([^\]]+)\]", since)
@@ -215,13 +258,16 @@ def watch(every_s: int = 120) -> None:
     """Background thread: keep Instant Replay switched on."""
     if not enabled() or os.getenv("CLIPS_KEEP_ON", "on").strip().lower() in ("off", "0", "no", "false"):
         return
-    last = ""
+    last, wait = "", every_s
     while True:
         try:
-            state = ensure_on()
-            if state != last and state not in ("on", "turned on"):
+            state = ensure_on(background=True)
+            if state != last and state not in ("on", "turned on", BUSY):
                 print(f"  (can't keep Instant Replay on: {state})")
+            # Don't keep pressing keys for nothing: when NVIDIA can't record, try less and less often
+            # (up to once an hour) until it works again.
+            wait = min(wait * 2, 3600) if state == PROTECTED else every_s
             last = state
         except Exception as e:
             print(f"  (Instant Replay check failed: {e})")
-        time.sleep(every_s)
+        time.sleep(wait)
