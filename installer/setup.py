@@ -237,14 +237,7 @@ def step_brain(env):
     elif pick == 2:
         env["BRAIN"] = "claude"
         env.setdefault("CLAUDE_CODE_MODEL", "sonnet")
-        if not shutil.which("claude"):
-            say("Installing Claude Code (Anthropic's official installer)...")
-            run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
-                 "irm https://claude.ai/install.ps1 | iex"])
-        say("\nA window will open so you can sign in to your Claude account. Come back here when it's done.")
-        if not AUTO:
-            input("Press Enter to open it...")
-            run(["cmd", "/c", "start", "/wait", "claude"])
+        install_claude()
     else:
         env["BRAIN"] = "codex"
         if not shutil.which("codex"):
@@ -256,6 +249,17 @@ def step_brain(env):
         say("\nSign in to your ChatGPT account in the browser window that opens.")
         if not AUTO:
             run(["cmd", "/c", "codex", "login"])
+
+
+def install_claude() -> None:
+    if not shutil.which("claude"):
+        say("Installing Claude Code (Anthropic's official installer)...")
+        run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
+             "irm https://claude.ai/install.ps1 | iex"])
+    say("\nA window will open so you can sign in to your Claude account. Come back here when it's done.")
+    if not AUTO:
+        input("Press Enter to open it...")
+        run(["cmd", "/c", "start", "/wait", "claude"])
 
 
 def _get_backup_voice() -> None:
@@ -448,6 +452,14 @@ def step_startup():
         run([sys.executable, str(HERE / "startup.py"), "on"])
 
 
+def step_extras():
+    if yes("\nSet up the extras too? (editing your game clips and videos)", False):
+        import new_features
+
+        if new_features.run(everything=True):
+            run([sys.executable, str(HERE / "startup.py"), "stop"])  # it's started again below
+
+
 def finish():
     title("All set!")
     say(f"""How to use Jarvis:
@@ -494,6 +506,7 @@ def main():
     step_apps()
     if not AUTO:
         step_startup()
+        step_extras()
         finish()
     else:
         say("\n(defaults mode: skipped start-with-Windows and starting Jarvis)")

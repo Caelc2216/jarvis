@@ -3,6 +3,7 @@
     python jarvis.py                 talk to Jarvis (see core/assistant.py for --text, --no-clap)
     python jarvis.py open            show Jarvis's display, starting Jarvis if needed (the desktop shortcut)
     python jarvis.py setup           setup questions   (setup --mic, setup --discord)
+    python jarvis.py features        set up what's new after an update   (features --all)
     python jarvis.py update          check for updates (update --apply --restart)
     python jarvis.py stats [hours]   speed and CPU/memory
     python jarvis.py alexa [test]    connect an Echo
@@ -16,7 +17,8 @@ ROOT = Path(__file__).resolve().parent
 # The code lives in these folders; put them first so they win over any leftover old copies.
 sys.path[:0] = [str(ROOT / d) for d in ("core", "features", "installer")]
 
-HELPERS = {"setup": "installer/setup.py", "update": "installer/updater.py", "stats": "core/metrics.py",
+HELPERS = {"setup": "installer/setup.py", "update": "installer/updater.py",
+           "features": "installer/new_features.py", "stats": "core/metrics.py",
            "alexa": "installer/alexa_setup.py", "lights": "installer/setup_lights.py"}
 
 

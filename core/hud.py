@@ -272,7 +272,8 @@ class _Handler(BaseHTTPRequestHandler):
             _reading_until = time.time() + READING_HOLD_S  # the user is scrolling the reply: stay up
             self.send_response(204)
             self.end_headers()
-        elif self.path in ("/ask", "/settings", "/coder/approve", "/coder/answer", "/coder/stop", "/show"):
+        elif self.path in ("/ask", "/settings", "/coder/approve", "/coder/answer", "/coder/stop", "/show",
+                           "/editor"):
             # Only Jarvis's own page and processes: right address, right host name, and the secret token.
             # (A custom header also means a web page can't send this without the browser blocking it.)
             host = (self.headers.get("Host") or "").split(":")[0]
@@ -290,6 +291,15 @@ class _Handler(BaseHTTPRequestHandler):
                 allowed, note = (approval_handler(str(data.get("text", ""))[:400], str(data.get("say", ""))[:300])
                                  if approval_handler else (False, "Jarvis isn't set up to ask"))
                 body = json.dumps({"allow": bool(allowed), "note": note}).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            if self.path == "/editor":  # video editing jobs live in this (the main) process
+                import editor
+
+                body = json.dumps({"text": editor.dispatch(data)}).encode()
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
                 self.end_headers()

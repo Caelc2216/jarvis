@@ -264,6 +264,12 @@ def update_jarvis() -> str:
     return updater.start_update_in_background()
 
 
+def set_up_new_features() -> str:
+    import new_features
+
+    return new_features.open_window()
+
+
 def jarvis_version() -> str:
     import updater
 
@@ -283,6 +289,42 @@ def set_input_mode(mode: str, read_aloud: bool | None = None) -> str:
     if mode not in ("voice", "text"):
         return "Mode must be 'voice' or 'text'."
     return hud.set_input(mode, read_aloud)
+
+
+def edit_video(request: str, title: str = "") -> str:
+    import editor
+
+    return editor.start(request, title)
+
+
+def revise_video_edit(changes: str, title: str = "") -> str:
+    import editor
+
+    return editor.revise(changes, title)
+
+
+def video_edit_preference(preference: str = "", forget: bool = False) -> str:
+    import editor
+
+    return editor.remember(preference, forget)
+
+
+def video_edit_status() -> str:
+    import editor
+
+    return editor.status()
+
+
+def review_video_edit(open_what: str = "video", title: str = "") -> str:
+    import editor
+
+    return editor.review(open_what, title)
+
+
+def stop_video_edit() -> str:
+    import editor
+
+    return editor.stop()
 
 
 def start_coding(project: str, new_session: bool = False, tool: str = "") -> str:
@@ -349,6 +391,9 @@ TOOLS = [
     (check_for_updates, "Check whether a newer version of Jarvis is available.", _s({}, [])),
     (update_jarvis, "Download and install the newest Jarvis, then restart. Only when the user asks you to "
      "update. Their settings and everything you've learned are kept.", _s({}, [])),
+    (set_up_new_features, "Open the window with setup questions for features that came with an update (video "
+     "editing, the user's voice in game clips). Use when they ask to set up the new features, or one of these.",
+     _s({}, [])),
     (jarvis_version, "Say which version of Jarvis this is.", _s({}, [])),
     (jarvis_stats, "How fast Jarvis has been answering and how much CPU/memory it (and the local brain) uses. "
      "Summarise the key numbers briefly when speaking.",
@@ -358,6 +403,32 @@ TOOLS = [
      _s({"mode": {"type": "string", "enum": ["voice", "text"]},
          "read_aloud": {"type": "boolean", "description": "Text mode only; leave out to keep the current choice"}},
         ["mode"])),
+    (edit_video, "Start editing a video in the background with FilmCraft (takes minutes; Jarvis tells the user "
+     "when it's ready). Use for any request to edit, cut, trim or make a highlight, montage or clip from their "
+     "videos or game captures. First make sure you know which games or clips, and roughly how long or what kind of "
+     "video: if they left either open, ask ONE short question covering what's missing (like 'All your games or "
+     "just Rocket League, and about how long?') and call this once they've answered. Don't ask if they said it "
+     "already, or told you to decide. request: everything they said about the edit, answers included, in their "
+     "own words; don't add wishes of your own. Say only that you've started; don't promise details.",
+     _s({"request": {"type": "string"},
+         "title": {"type": "string", "description": "a short name for it, 2-4 words, e.g. 'Rocket League Goals'"}},
+        ["request", "title"])),
+    (revise_video_edit, "Changes to a finished video edit after the user reviewed it ('make the intro shorter', "
+     "'add a title', 'use the other goal'). Makes a new version and keeps the old one. If what they say would "
+     "also go for other edits ('no menus'), save it with video_edit_preference too.",
+     _s({"changes": {"type": "string", "description": "the changes, in the user's own words, without adding to "
+                     "them: 'remove the audio' isn't 'cut that part out'"},
+         "title": {"type": "string", "description": "which edit, if they name one; leave out for the latest"}},
+        ["changes"])),
+    (video_edit_preference, "Remember how the user likes all their video edits ('never show menus', 'only big "
+     "goals and saves'), or forget one. With no preference: lists them. Only for things meant for every edit.",
+     _s({"preference": {"type": "string"}, "forget": {"type": "boolean"}}, [])),
+    (video_edit_status, "How the current or latest video edit is going.", _s({}, [])),
+    (review_video_edit, "Show the latest finished video edit: open_what 'video' plays it, 'project' opens it in "
+     "FilmCraft to adjust by hand, 'folder' opens its folder.",
+     _s({"open_what": {"type": "string", "enum": ["video", "project", "folder"]},
+         "title": {"type": "string", "description": "which edit, if they name one; leave out for the latest"}}, [])),
+    (stop_video_edit, "Stop the video edit that's in progress.", _s({}, [])),
     (start_coding, "Turn on code mode: from now on what the user says is passed to Claude Code or Codex, which "
      "edits code in that project folder (it opens in VS Code, with a live view of the work). Use this whenever "
      "the user wants to code, or to open / start / use Claude Code or Codex (a 'session' or 'terminal') in a "

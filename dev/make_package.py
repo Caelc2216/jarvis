@@ -21,18 +21,20 @@ FILES = [
     # launchers, buttons and docs (top level)
     "jarvis.py", "startup.py", "README.txt", "version.json", "requirements.txt", ".env.example", ".gitignore",
     "setup.bat", "Start Jarvis.bat", "Stop Jarvis.bat", "Update Jarvis.bat", "Troubleshoot Jarvis.bat",
-    "Set up Discord.bat", "Set up Alexa.bat", "Test microphone.bat", "Jarvis Stats.bat",
+    "Set up new features.bat", "Set up Discord.bat", "Set up Alexa.bat", "Test microphone.bat", "Jarvis Stats.bat",
     # the assistant
     "core/home.py", "core/assistant.py", "core/brains.py", "core/tools.py", "core/apps.py", "core/routines.py",
     "core/music.py", "core/hud.py", "core/hud.html", "core/speech.py", "core/backup_voice.py", "core/leftovers.py", "core/shortcuts.py",
     "core/winlayout.py",
     "core/windows_control.py", "core/mcp_server.py", "core/paths.py", "core/metrics.py", "core/mic_check.py",
-    "core/icon.py", "core/icon.png",
+    "core/icon.py", "core/icon.png", "core/gaming.py",
     # optional extras
     "features/coder.py", "features/coder_hook.py", "features/remote_discord.py", "features/clips.py",
+    "features/editor.py", "features/editor_hook.py", "features/editor_audio.py",
+    "features/editor_library.py",
     "features/alexa_skill/lambda_function.template.py", "features/alexa_skill/interaction_model.json",
     # setup and updates
-    "installer/setup.py", "installer/setup_lights.py", "installer/alexa_setup.py", "installer/updater.py",
+    "installer/setup.py", "installer/setup_lights.py", "installer/alexa_setup.py", "installer/updater.py", "installer/new_features.py",
     # wake word
     "models/hey_jarvis_v0.1.onnx", "models/melspectrogram.onnx", "models/embedding_model.onnx",
 ]

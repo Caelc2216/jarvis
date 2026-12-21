@@ -47,6 +47,7 @@ BUTTONS
   Start Jarvis.bat   start it (if you stopped it)
   Stop Jarvis.bat    stop it
   setup.bat          change your answers (brain, voice, screen...)
+  Set up new features.bat  questions for what came with an update (opens by itself the first time)
   Update Jarvis.bat  get the newest version (or just say "update yourself")
   Set up Discord.bat text Jarvis from your phone
 
@@ -61,6 +62,18 @@ SPEED AND LAPTOPS
   to see how long replies take and how much CPU/memory Jarvis uses.
   On a laptop or slower PC: run setup.bat and pick Claude or ChatGPT as the brain (the free
   local brain runs ON your PC and is heavy), and add  PERFORMANCE=lite  to .env.
+
+GAME CLIPS (needs an NVIDIA graphics card and the NVIDIA app)
+  Say "Hey Jarvis, clip that" to save the last moments with Instant Replay. While a game is running,
+  small replies like "Clipped." only show on the display, so his voice isn't in your clips.
+  If your clips use the NVIDIA Broadcast microphone, BROADCAST_IN_GAMES=on in .env makes Jarvis start
+  Broadcast when you play and make NVIDIA pick the microphone up again.
+
+EDITING VIDEOS (needs FilmCraft, free from getartcraft.com, and Claude Code)
+  "Edit my Rocket League clips into a one minute highlight" -> Jarvis works on it in the background
+  and tells you when it's ready. Then: "show me", "make the intro shorter", "remove the part where I
+  say clip that". Every change is a new version in Videos\Jarvis Edits; your own videos aren't changed.
+  "From now on, no menus in my edits" is remembered. Set it up with  Set up new features.bat .
 
 MESSAGES FROM ALEXA (optional; needs the Discord remote)
   "Alexa, ask Jarvis Computer to say dinner is ready" -> Jarvis chimes and reads it out on the PC.

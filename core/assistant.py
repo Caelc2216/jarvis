@@ -42,12 +42,15 @@ from dotenv import load_dotenv
 load_dotenv(home.ENV)
 
 import hud  # noqa: E402
+import new_features  # noqa: E402
 import updater  # noqa: E402
 import remote_discord  # noqa: E402
 import mic_check  # noqa: E402
 import metrics  # noqa: E402
 import routines  # noqa: E402
 import coder  # noqa: E402
+import editor  # noqa: E402
+import gaming  # noqa: E402
 import clips  # noqa: E402
 import speech  # noqa: E402
 import backup_voice  # noqa: E402
@@ -271,6 +274,18 @@ def watch_updates() -> None:
         time.sleep(24 * 3600)
 
 
+def _offer_setup() -> None:
+    """Open the setup questions for new features, but not in the middle of a game."""
+    try:
+        while gaming.running():
+            time.sleep(20)
+        new_features.open_window()
+        new_features.offered()
+        print("  (opened the setup questions for new features)")
+    except Exception as e:
+        print(f"  (couldn't open the setup for new features: {e})")
+
+
 def announce_update() -> None:
     """Back from an update: say whether it worked (out loud, and by Discord text)."""
     try:
@@ -278,6 +293,14 @@ def announce_update() -> None:
     except Exception as e:
         print(f"  (couldn't read the update result: {e})")
         return
+    setup = ""
+    try:
+        setup = new_features.news()
+    except Exception as e:
+        print(f"  (couldn't check for new features to set up: {e})")
+    if setup:
+        threading.Thread(target=_offer_setup, daemon=True).start()
+        news = f"{news} {setup}".strip()
     if not news:
         return
     hud.activity(news.split(".")[0])
@@ -324,6 +347,59 @@ def announce_from_alexa(text: str) -> None:
         hud.state("idle", wake_hint() if hud.input_mode() == "voice" else None)
 
 
+# --------------------------------------------------------- video edits --
+_wake_now = threading.Event()   # start a conversation without "Hey Jarvis" (Jarvis has a question)
+_wake_line: list[str] = []      # what to say when it does
+_edit_question: dict = {}       # {"title", "t"}: Jarvis just asked whether to review a finished edit
+
+
+def _edit_done(job: dict) -> None:
+    """A video edit finished (editor.py calls this): tell the user, and ask if they want to review it."""
+    ok = job.get("status") == "done"
+    summary = job.get("summary", "")
+    length = f" ({job['seconds']:.0f} s, made in {job.get('minutes', 0):.0f} min)" if job.get("seconds") else ""
+    if ok:
+        remote_discord.notify(f"🎬 Your edit \"{job['title']}\"{length} is ready to review. {summary} {job.get('caveat', '')}\n"
+                              f"{job['outputs'][-1]}")
+        line = f"Your edit, {job['title']}, is ready. {editor.spoken(summary)} {job.get('caveat', '')}".strip()
+        line += " Want to review it?"
+    else:
+        remote_discord.notify(f"⚠️ The edit \"{job['title']}\" {job['status']}. {summary}")
+        line = f"The edit, {job['title']}, {job['status']}. {summary}"
+    deadline = time.time() + 600
+    while hud.mode() != "idle" and time.time() < deadline:  # don't talk over a conversation
+        time.sleep(2)
+    if ok:
+        _edit_question.update(title=job["title"], t=time.time())
+    if ok and hud.input_mode() == "voice" and _voice_listen:
+        _wake_line[:] = [line]
+        _wake_now.set()  # the conversation loop asks it and listens for the answer
+    elif hud.input_mode() == "text":
+        hud.replied(line)
+        if hud.read_aloud():
+            speak(line)
+            hud.state("idle")
+    else:
+        speak(line)
+        hud.state("idle", wake_hint())
+
+
+def _edit_reply(text: str) -> tuple[str | None, str]:
+    """The answer to "want to review it?": (what to say now, or None; the text for the brain)."""
+    q = dict(_edit_question)
+    if not q or time.time() - q["t"] > 900:
+        return None, text
+    _edit_question.clear()
+    if len(text.split()) <= 4:
+        verdict = _yes_no(text)
+        if verdict is True:
+            return editor.review("video"), text
+        if verdict is False:
+            return "Okay. It's in your Jarvis Edits folder whenever you want it.", text
+    return None, (f"(Jarvis just told the user their video edit {q['title']} is ready and asked if they want to "
+                  f"review it.) {text}")
+
+
 def watch_timers() -> None:
     """Speak up when a timer set by any brain is done."""
     while True:
@@ -364,6 +440,17 @@ def _load_wake_model():
         except Exception as e:
             print(f"  (wake word unavailable, clap only: {e})")
     return _wake_model
+
+
+def speak_small(text: str) -> None:
+    """A reply that carries nothing you need to hear ("Yes?", "Clipped.", the welcome). While a game is running it only
+    goes on the display, so Jarvis's voice isn't in your clips."""
+    if gaming.quiet():
+        print(f"Jarvis (on the display, a game is running): {text}")
+        hud.replied(text)
+        hud.show()
+    else:
+        speak(text)
 
 
 def wake_hint() -> str:
@@ -415,6 +502,9 @@ def _listen_for_wake() -> str | None:
             data, _ = stream.read(frame)
             if hud.input_mode() == "text":
                 return None  # closes the microphone
+            if _wake_now.is_set():  # Jarvis has something to ask (a finished video edit)
+                _wake_now.clear()
+                return "jarvis asks"
             pcm = data[:, 0]
             if model:
                 heard_pcm = pcm if gain == 1.0 else \
@@ -584,10 +674,12 @@ def main() -> None:
               .get(brain.default, brain.default))
     print(f"Brain: {brain.default}   (say 'ask Claude ...' or 'ask ChatGPT ...' to switch for one question)")
     threading.Thread(target=watch_timers, daemon=True).start()
+    editor.on_done = lambda job: threading.Thread(target=_edit_done, args=(job,), daemon=True).start()
     threading.Thread(target=watch_updates, daemon=True).start()
     threading.Thread(target=metrics.watch_resources, args=(300 if LITE else 60,), daemon=True).start()
     threading.Thread(target=leftovers.watch, daemon=True).start()  # end Claude helpers left behind by closed sessions
     threading.Thread(target=clips.watch, daemon=True).start()  # keep NVIDIA Instant Replay on, for "clip that"
+    threading.Thread(target=gaming.watch, daemon=True).start()  # NVIDIA Broadcast on while you play, if you want
     threading.Thread(target=shortcuts.ensure, daemon=True).start()  # "Jarvis" on the desktop and Start menu
     backup_voice.download_in_background()  # a free on-PC voice for when ElevenLabs runs out or is down
     if not (os.getenv("ELEVENLABS_API_KEY") and os.getenv("ELEVENLABS_VOICE_ID")) or _elevenlabs_paused():
@@ -599,6 +691,7 @@ def main() -> None:
     def remote_ask(text: str) -> str:
         with remote_lock:
             t0 = time.time()
+            editor.heard(text, "discord")
             reply = remote_brain.ask(text)
             metrics.record("reply", via="discord", brain=getattr(remote_brain, "last", "?"),
                            think_s=time.time() - t0, chars=len(reply or ""))
@@ -908,7 +1001,9 @@ def serve_typed(brain) -> None:
         try:
             if clips.is_clip_request(text):  # instant: no brain round trip
                 say(clips.save())
-            elif handle_code(text, say, next_message):
+            elif (answer := _edit_reply(text))[0]:
+                say(answer[0])
+            elif handle_code((text := answer[1]), say, next_message):
                 pass
             elif name := routines.match_save(text):
                 routines.save_layout(name, say)
@@ -916,6 +1011,7 @@ def serve_typed(brain) -> None:
                 routines.run(name, say, next_message)
             else:
                 t0 = time.time()
+                editor.heard(text)
                 with BRAIN_LOCK:
                     reply = brain.ask(text)
                 think = time.time() - t0
@@ -935,13 +1031,16 @@ def _conversation_factory(args, brain, listen):
     state = {"told_about_update": ""}
 
     def conversation(first_wake: bool) -> bool:
-        said = ""  # what was said in the same breath as the wake word ("Hey Jarvis, clip that")
+        said, woke = "", ""  # said: what came in the same breath as the wake word ("Hey Jarvis, clip that")
         if not (args.text or args.no_clap):
-            wait_for_wake()
-            said = (listen(start_within=WAKE_FOLLOW_S, skip_s=0.25) or "") if WAKE_FOLLOW_S > 0 else ""
+            woke = wait_for_wake()
+            if woke != "jarvis asks":
+                said = (listen(start_within=WAKE_FOLLOW_S, skip_s=0.25) or "") if WAKE_FOLLOW_S > 0 else ""
             if said and len(said.split()) < 2 and not clips.is_clip_request(said):
                 said = ""  # just the tail of "Jarvis" or a noise: ask as usual
-        if said:
+        if woke == "jarvis asks":
+            speak(_wake_line.pop() if _wake_line else "Yes?")  # e.g. "Your edit is ready. Want to review it?"
+        elif said:
             pass  # straight to the request: no greeting in the way
         elif first_wake:
             for a in WELCOME_ACTIONS:
@@ -951,10 +1050,12 @@ def _conversation_factory(args, brain, listen):
             if new and new != state["told_about_update"]:  # mention a new version once, then leave it be
                 state["told_about_update"] = new
                 ask = f"By the way, version {new} is out; say 'update yourself' whenever you like. {ask}"
-            speak(f"{WELCOME_LINE} {ask}".strip())
+            elif more := new_features.reminder():
+                ask = f"{more} {ask}"
+            speak_small(f"{WELCOME_LINE} {ask}".strip())
             first_wake = False
         else:
-            speak("Yes?")
+            speak_small("Yes?")
 
         # One conversation: lasts until you go quiet or say goodbye.
         while True:
@@ -962,18 +1063,23 @@ def _conversation_factory(args, brain, listen):
             if heard is None:
                 if hud.input_mode() == "text":
                     break  # switched to typing: the text-mode handler takes it from here
-                speak("I'll be here if you need me.")
+                speak_small("I'll be here if you need me.")
                 break
             if not heard:
                 continue
             if heard.lower().strip(" .!") in ("goodbye", "bye", "exit", "quit", "goodbye jarvis"):
-                speak("Goodbye.")
+                speak_small("Goodbye.")
                 break
             try:
                 if clips.is_clip_request(heard):  # "clip that": save the replay now, before anything slow
-                    speak(clips.save())
+                    result = clips.save()
+                    (speak_small if result == clips.SAVED else speak)(result)  # a problem is always spoken
                     if from_wake:
                         break  # "Hey Jarvis, clip that": done, back to the game without waiting for more
+                    continue
+                answer, heard = _edit_reply(heard)
+                if answer:
+                    speak(answer)
                     continue
                 if handle_code(heard, speak, listen):
                     continue
@@ -983,6 +1089,7 @@ def _conversation_factory(args, brain, listen):
                     routines.run(name, speak, listen)
                 else:
                     t0 = time.time()
+                    editor.heard(heard)
                     with BRAIN_LOCK:  # typed messages share this conversation
                         reply = brain.ask(heard)
                     TIMING["think_s"] = time.time() - t0

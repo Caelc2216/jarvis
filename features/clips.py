@@ -27,6 +27,10 @@ CLIP_RE = re.compile(r"^\W*(?:(?:hey|ok|okay)\W+)?(?:jarvis\W+)?(?:please\W+)?(?
                      r"(?:save|grab|get)\s+(?:a\s+|that\s+|the\s+|this\s+)?(?:clip|replay|instant replay)\b.*|"
                      r"(?:save|grab)\s+(?:that|this)\s+clip|clip)\W*(?:please|jarvis)?\W*$", re.I)
 
+# What speech recognition makes of "clip that" over game sound. Only trusted while a game is running.
+MISHEARD_RE = re.compile(r"^\W*(?:(?:hey|ok|okay)\W+)?(?:jarvis\W+)?(?:eclipse|eclipsed|clips|klip|clipped|clip)\s+"
+                         r"(?:app|that|dat|bat|it|at|this|the)\W*$", re.I)
+SAVED = "Clipped."
 _lock = threading.Lock()
 
 
@@ -35,7 +39,15 @@ def enabled() -> bool:
 
 
 def is_clip_request(text: str) -> bool:
-    return enabled() and bool(CLIP_RE.match(text or ""))
+    if not enabled():
+        return False
+    if CLIP_RE.match(text or ""):
+        return True
+    if MISHEARD_RE.match(text or ""):
+        import gaming
+
+        return bool(gaming.running())
+    return False
 
 
 # ------------------------------------------------------------------ NVIDIA --
@@ -245,13 +257,35 @@ def save() -> str:
         m = _wait_for(r"cmd: \(IR_SAVE\)[\s\S]*?Final output filename: \[([^\]]+)\]", since)
     if m:
         print(f"  (clip saved: {m.group(1)})")
-        return "Clipped."
+        return SAVED
     if replay_on() is False:
         state = ensure_on()
         if state == "turned on":
             return "Instant Replay was off, so there was nothing to clip. I've turned it on, so the next one will work."
         return f"I couldn't clip that: {state}."
     return "I pressed the clip hotkey, but NVIDIA didn't save anything."
+
+
+def reconnect(max_wait_s: float = 300) -> str:
+    """Switch Instant Replay off and on, so it picks up a microphone that appeared after it started (until then
+    it records silence). This empties the replay buffer. Returns 'reconnected', 'off' (it wasn't on, so there's
+    nothing to do), or why it couldn't."""
+    if not enabled() or not _nvidia_running() or not replay_on():
+        return "off"
+    if not _wait_until_quiet(max_wait_s, idle_s=1.5):  # not under the lock: "clip that" must still work meanwhile
+        return BUSY
+    with _lock:  # held for both presses, so the keep-it-on check can't switch it on in between
+        if not replay_on():
+            return "off"
+        since = _log_pos()
+        _press(_hotkey("IRToggleHKey", DEFAULT_TOGGLE))
+        if not _wait_for(r"DVR Active = false", since):
+            return "NVIDIA didn't respond to the Instant Replay hotkey"
+        time.sleep(1.5)  # NVIDIA ignores the hotkey if it comes again too soon
+    state = ensure_on()  # checks the state before it presses anything
+    if state == BUSY:
+        state = ensure_on(background=True)
+    return "reconnected" if state in ("on", "turned on") else state
 
 
 def watch(every_s: int = 120) -> None:
