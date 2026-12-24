@@ -22,14 +22,21 @@ DEFAULT_SAVE = [0x12, 0x79]           # Alt+F10, NVIDIA's default
 DEFAULT_TOGGLE = [0x12, 0x10, 0x79]   # Alt+Shift+F10
 
 # "clip that", "clip it", "Jarvis clip that", "save that clip", "clip the last 30 seconds", "save a replay"
-CLIP_RE = re.compile(r"^\W*(?:(?:hey|ok|okay)\W+)?(?:jarvis\W+)?(?:please\W+)?(?:"
+NAME = r"(?:jarvis(?:'s)?|jervis|travis|javis)"
+LEAD = rf"^\W*(?:(?:hey|ok|okay|yo|oh|bro|dude|quick|quickly|please|{NAME})\W+)*"
+TAIL = rf"(?:\W+(?:please|{NAME}|for me|real quick|quick|quickly|now|right now|bro|dude|man|clip (?:that|it|this)))*\W*$"
+CLIP_RE = re.compile(LEAD + r"(?:"
                      r"(?:clip|clipped)\s+(?:that|this|it)|clip\s+(?:the\s+)?last\b.*|"
                      r"(?:save|grab|get)\s+(?:a\s+|that\s+|the\s+|this\s+)?(?:clip|replay|instant replay)\b.*|"
-                     r"(?:save|grab)\s+(?:that|this)\s+clip|clip)\W*(?:please|jarvis)?\W*$", re.I)
+                     r"(?:save|grab)\s+(?:that|this)\s+clip|clip)" + TAIL, re.I)
 
 # What speech recognition makes of "clip that" over game sound. Only trusted while a game is running.
-MISHEARD_RE = re.compile(r"^\W*(?:(?:hey|ok|okay)\W+)?(?:jarvis\W+)?(?:eclipse|eclipsed|clips|klip|clipped|clip)\s+"
-                         r"(?:app|that|dat|bat|it|at|this|the)\W*$", re.I)
+MISHEARD_RE = re.compile(LEAD + r"(?:eclipse|eclipsed|clips|klip|clipped|clip|flip|cliff|click|clap|quip)\s+"
+                         r"(?:app|that|dat|dad|bat|hat|it|at|this|the)" + TAIL, re.I)
+# "Clip that! Oh my god, that was sick": people keep talking. Only right after "Hey Jarvis", while a game runs.
+START_RE = re.compile(LEAD + r"(?:eclipse|eclipsed|clips|klip|clipped|clip|flip|cliff|click|clap|quip)\s+"
+                      r"(?:app|that|dat|dad|this|it)\b(?!\W*(?:part|bit|section|piece|out|into|from|to|together|video|and|"
+                      r"button|link|tab|switch|icon|on|off|up|down|over)\b)", re.I)
 SAVED = "Clipped."
 _lock = threading.Lock()
 
@@ -48,6 +55,13 @@ def is_clip_request(text: str) -> bool:
 
         return bool(gaming.running())
     return False
+
+
+def starts_with_clip(text: str) -> bool:
+    """"Hey Jarvis, clip that" and then more talk that isn't meant for Jarvis."""
+    import gaming
+
+    return bool(enabled() and START_RE.match(text or "") and gaming.running())
 
 
 # ------------------------------------------------------------------ NVIDIA --

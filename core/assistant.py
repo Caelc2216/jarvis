@@ -466,6 +466,75 @@ def _clap_enabled() -> bool:
     return WAKE_CLAP or _load_wake_model() is None
 
 
+# What speech recognition makes of "Hey Jarvis" at the start of a request.
+WAKE_TEXT = re.compile(r"^\W*(?:(?:hey|hay|hi|hello|ok|okay|a|play|yo)\W+)?(?:jarvis|jervis|travis|jarvis's|javis|"
+                       r"charvis|garvis|jarvas)\b\W*", re.I)
+# "Goodbye, Jarvis." "Okay, bye." "Thanks, goodbye." but not "say goodbye to Sam for me"
+GOODBYE = re.compile(r"^\W*(?:(?:hey|ok|okay|alright|all right|well|thanks|thank you|cool|no|nope|jarvis|travis|"
+                     r"that's all|that is all|that's it|i'm done|we're done)\W+)*"
+                     r"(?:good\W?bye|bye\W?bye|bye|exit|quit)"
+                     r"(?:\W+(?:for now|now|then|jarvis|jervis|travis|javis|service|thanks|thank you))*\W*$", re.I)
+WAKE_KEEP_S = 2.5     # sound kept from before Jarvis notices "Hey Jarvis": he notices about half a second late
+GOODBYE_S = 20        # this soon after going back to sleep, "Goodbye, Jarvis" may be mistaken for "Hey Jarvis"
+EARLY_S = 1.6         # while a game runs, check this soon for "clip that": people often keep talking after it
+_breath: bytes | None = None  # the recording around the last "Hey Jarvis", if more was said with it
+_breath_text: str | None = None  # what it says, if that's known already
+_slept_at = 0.0
+
+
+def is_goodbye(text: str) -> bool:
+    return bool(GOODBYE.match(text or ""))
+
+
+def _same_breath(stream, before: list) -> bytes | None:
+    """Right after "Hey Jarvis": keep recording on the same microphone stream, so nothing is lost if the request
+    came in the same breath ("Hey Jarvis, clip that"). Returns the whole sentence, or None if that was all.
+    During a game it doesn't wait for a pause if the first words are "clip that"."""
+    global _breath_text
+    early: dict = {}
+
+    def check(wav: bytes) -> None:
+        try:
+            text = transcribe(wav)
+            early["clip"] = text if clips.starts_with_clip(WAKE_TEXT.sub("", text, count=1)) else None
+        except Exception:
+            pass  # the whole recording gets its turn anyway
+
+    block = int(SAMPLE_RATE * BLOCK_MS / 1000)
+    old = np.concatenate(before)
+    old = old[len(old) % block:].reshape(-1, block)
+    level = lambda x: float(np.sqrt(np.mean((x / 32768.0) ** 2)))  # noqa: E731
+    threshold = _speech_threshold(float(np.percentile([level(b) for b in old], 10)))
+    chunks, after, quiet, run = [old.reshape(-1)], 0.0, 0.0, 0
+    # He notices "Hey Jarvis" a moment after it ends: still talking right then means there was more to it
+    talking = sum(level(b) > threshold for b in old[-5:]) * BLOCK_MS / 1000
+    while after < MAX_LISTEN_S:
+        data, _ = stream.read(block)
+        data = data[:, 0]
+        chunks.append(data.copy())
+        after += BLOCK_MS / 1000
+        if level(data) > threshold:
+            run, quiet = run + 1, 0.0
+            if run >= 2:
+                talking += BLOCK_MS / 1000
+        else:
+            run, quiet = 0, quiet + BLOCK_MS / 1000
+        if len(chunks) % 5 == 0:
+            hud.level(level(data) / max(threshold * 6, 1e-3))
+        if after >= EARLY_S and "started" not in early:
+            early["started"] = True
+            if talking >= 0.1 and gaming.running():
+                threading.Thread(target=check, args=(_as_wav(np.concatenate(chunks)),), daemon=True).start()
+        if early.get("clip"):
+            _breath_text = early["clip"]
+            break
+        if quiet >= (SILENCE_S if talking >= 0.1 else WAKE_FOLLOW_S):
+            break
+    if talking < 0.1 and time.time() - _slept_at > GOODBYE_S:
+        return None  # just "Hey Jarvis"
+    return _as_wav(np.concatenate(chunks))
+
+
 def wait_for_wake() -> str:
     """Block until "Hey Jarvis" (or a double clap, if enabled). Returns "hey jarvis" or "clap".
     In text mode the microphone is off: this waits (mic closed) until voice mode is back."""
@@ -484,12 +553,14 @@ def _listen_for_wake() -> str | None:
     """None means text mode was switched on while listening."""
     import sounddevice as sd
 
+    global _breath, _breath_text
+    _breath, _breath_text, recent = None, None, []  # recent: the last few seconds of sound
     model = _load_wake_model()
     clap = _clap_enabled()
     gain = round(mic_gain(), 1)
     frame = 1280                                   # 80 ms, what the wake word model expects
     sub = int(SAMPLE_RATE * BLOCK_MS / 1000)       # 20 ms pieces for clap detection
-    ambient, last_clap, clock, streak = 0.01, -10.0, 0.0, 0
+    ambient, last_clap, clock, streak, sure = 0.01, -10.0, 0.0, 0, 0.0
     spike = None  # (time, peak, blocks since) of a loud moment that might be a clap
     if model:
         model.reset()
@@ -507,12 +578,19 @@ def _listen_for_wake() -> str | None:
                 return "jarvis asks"
             pcm = data[:, 0]
             if model:
+                recent.append(pcm.copy())
+                del recent[:-int(WAKE_KEEP_S * SAMPLE_RATE / frame)]
                 heard_pcm = pcm if gain == 1.0 else \
                     np.clip(pcm.astype(np.int32) * gain, -32768, 32767).astype(np.int16)  # quiet mic: turn it up
                 score = model.predict(heard_pcm)["hey_jarvis_v0.1"]
                 streak = streak + 1 if score >= WAKE_THRESHOLD else 0
-                if streak >= WAKE_FRAMES:
+                sure = max(sure, score) if streak else 0.0
+                # said quickly, it's over a little sooner: enough if it was very clear
+                if streak >= WAKE_FRAMES or (streak == WAKE_FRAMES - 1 and sure >= 0.9):
                     print("  (heard: Hey Jarvis)")
+                    if WAKE_FOLLOW_S > 0:
+                        hud.state("listening")
+                        _breath = _same_breath(stream, recent)
                     return "hey jarvis"
             if not clap:
                 continue
@@ -565,7 +643,6 @@ def record_until_silence(start_within: float = 8, skip_s: float = 0) -> bytes | 
     Works with quiet mics and mics with a noise gate: the speech threshold follows the room's
     background noise, it waits for a real pause before stopping, and quiet audio is turned up.
     """
-    global _speech_peak
     import sounddevice as sd
 
     if hud.input_mode() == "text":  # switched to text mode mid-conversation
@@ -603,7 +680,13 @@ def record_until_silence(start_within: float = 8, skip_s: float = 0) -> bytes | 
                     return None  # nobody spoke
     if not heard:
         return None
-    audio = np.concatenate(chunks)[:, 0].astype(np.float32) / 32768.0
+    return _as_wav(np.concatenate(chunks)[:, 0], noise)
+
+
+def _as_wav(pcm: np.ndarray, noise: float = 0.0) -> bytes:
+    """A recording as WAV bytes, turned up if it's quiet."""
+    global _speech_peak
+    audio = pcm.astype(np.float32) / 32768.0
     peak = float(np.abs(audio).max()) or 1e-6
     _speech_peak = 0.7 * _speech_peak + 0.3 * peak  # remember how loud this user's mic is
     gain = float(np.clip(0.6 / peak, 1.0, 12.0))     # turn quiet recordings up for better recognition
@@ -709,19 +792,20 @@ def main() -> None:
     hud.stop_handler = coder.cancel
     _sync_coding_chip()
 
-    def listen(start_within: float = 8, skip_s: float = 0) -> str | None:
-        """One thing the user says (None means they stayed quiet)."""
+    def listen(start_within: float = 8, skip_s: float = 0, wav: bytes | None = None,
+               text: str | None = None) -> str | None:
+        """One thing the user says (None means they stayed quiet). wav: already recorded; text: and understood."""
         if args.text:
             hud.state("listening", "Type in the terminal…")
             typed = input("You: ").strip()
             if typed:
                 hud.heard(typed)
             return typed
-        wav = record_until_silence(start_within, skip_s)
+        wav = wav or record_until_silence(start_within, skip_s)
         if wav is None:
             return None
         t0 = time.time()
-        heard = transcribe(wav)
+        heard = text or transcribe(wav)
         TIMING.clear()
         TIMING["stt_s"] = time.time() - t0
         print(f"You: {heard}")
@@ -1031,13 +1115,21 @@ def _conversation_factory(args, brain, listen):
     state = {"told_about_update": ""}
 
     def conversation(first_wake: bool) -> bool:
+        global _slept_at
         said, woke = "", ""  # said: what came in the same breath as the wake word ("Hey Jarvis, clip that")
         if not (args.text or args.no_clap):
             woke = wait_for_wake()
-            if woke != "jarvis asks":
-                said = (listen(start_within=WAKE_FOLLOW_S, skip_s=0.25) or "") if WAKE_FOLLOW_S > 0 else ""
-            if said and len(said.split()) < 2 and not clips.is_clip_request(said):
-                said = ""  # just the tail of "Jarvis" or a noise: ask as usual
+            if woke == "hey jarvis" and _breath:
+                whole = listen(wav=_breath, text=_breath_text) or ""
+                if is_goodbye(whole):  # "Goodbye, Jarvis" sounds a lot like "Hey Jarvis": he's asleep already
+                    _slept_at = time.time()
+                    return first_wake
+                said = WAKE_TEXT.sub("", whole, count=1).strip()
+                if said == whole.strip() and len(said.split()) < 2 and not clips.is_clip_request(said):
+                    said = ""  # no "Jarvis" in it, just a noise: ask as usual
+            elif woke == "clap" and WAKE_FOLLOW_S > 0:
+                said = listen(start_within=WAKE_FOLLOW_S, skip_s=0.25) or ""
+                said = said if len(said.split()) > 1 or clips.is_clip_request(said) else ""
         if woke == "jarvis asks":
             speak(_wake_line.pop() if _wake_line else "Yes?")  # e.g. "Your edit is ready. Want to review it?"
         elif said:
@@ -1067,11 +1159,11 @@ def _conversation_factory(args, brain, listen):
                 break
             if not heard:
                 continue
-            if heard.lower().strip(" .!") in ("goodbye", "bye", "exit", "quit", "goodbye jarvis"):
+            if is_goodbye(heard):
                 speak_small("Goodbye.")
                 break
             try:
-                if clips.is_clip_request(heard):  # "clip that": save the replay now, before anything slow
+                if clips.is_clip_request(heard) or (from_wake and clips.starts_with_clip(heard)):  # "clip that": save the replay now, before anything slow
                     result = clips.save()
                     (speak_small if result == clips.SAVED else speak)(result)  # a problem is always spoken
                     if from_wake:
@@ -1100,6 +1192,7 @@ def _conversation_factory(args, brain, listen):
             except Exception as e:
                 print(f"  (error: {e})")
                 speak("Sorry, something went wrong there. The details are in the log.")
+        _slept_at = time.time()
         return first_wake  # once greeted, later wakes just say "Yes?"
 
     return conversation
